@@ -71,17 +71,25 @@ def find_and_click_sign_buttons(driver):
     except Exception:
         pass
 
-    # 等待足够时间让微博 SPA 渲染
     time.sleep(5)
+
+    # 先检查页面中是否有超话内容
+    page_text = driver.execute_script("return document.body.innerText;")
+    has_chaohua = "超话" in page_text
+    has_signed = "已签到" in page_text
+    has_sign = "签到" in page_text and not has_signed
+    print(f"  页面含'超话': {has_chaohua}, 含'已签到': {has_signed}, 含待签: {has_sign}")
+
+    if has_signed and not has_sign:
+        print(f"  ℹ️ 所有超话今天已签到完毕")
+        return 0, 0
 
     buttons = driver.execute_script("""
         let btns = [];
-        // 查找所有包含"签到"文本且不含"已签到"的元素
         let all = document.querySelectorAll('*');
         all.forEach(el => {
             if (el.children.length === 0 && el.textContent.trim() === '签到') {
-                // 检查父元素是否不含"已签到"
-                let parent = el.closest('[class*="card"], [class*="Card"], li, .item, .follow_item');
+                let parent = el.closest('[class*=\"card\"], [class*=\"Card\"], li, .item, .follow_item');
                 if (parent && !parent.textContent.includes('已签到')) {
                     btns.push(el);
                 }
@@ -227,7 +235,11 @@ def main():
                     if chaohua_els:
                         chaohua_els[0].click()
                         print("  ✅ 已点击超话标签")
-                        time.sleep(6)
+                        time.sleep(8)
+                        # 滚动几次触发生成式加载
+                        for _ in range(4):
+                            driver.execute_script("window.scrollTo(0, document.body.scrollHeight);")
+                            time.sleep(2)
                 except Exception as e:
                     print(f"  点击失败: {e}")
 
