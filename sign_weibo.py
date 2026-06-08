@@ -128,72 +128,94 @@ def main():
         uid = get_uid(driver)
         print(f"👤 UID: {uid}")
 
-        # 方案1: 个人主页的关注-超话tab
-        urls_to_try = [
-            f"https://weibo.com/u/page/follow/{uid}?tab=chaohua",
-            f"https://weibo.com/u/page/follow/{uid}",
-        ]
-
+        # 方案: 使用 Selenium 的 JS 执行调用微博 API 获取超话列表，然后逐个签到
         total_success = 0
         total_failed = 0
 
-        for url in urls_to_try:
-            print(f"\n📋 访问: {url}")
-            driver.get(url)
-            # 等超话标签页加载
-            time.sleep(8)
+        # 先导航到首页确保 session 完整
+        driver.get("https://weibo.com/")
+        time.sleep(5)
 
-            # 先尝试点击"超话"tab
-            try:
-                tabs = driver.execute_script("""
-                    return Array.from(document.querySelectorAll('*'))
-                        .filter(el => el.textContent.trim() === '超话' && el.children.length <= 1);
-                """)
-                if tabs:
-                    tabs[0].click()
-                    print("✅ 点击超话标签")
-                    time.sleep(4)
-            except Exception as e:
-                print(f"点击超话标签失败: {e}")
+        # 使用 JS 通过浏览器调用微博 API 获取超话列表
+        print("\n📋 通过 API 获取关注的超话列表...")
+        chaohua_list = driver.execute_script("""
+            async function getChaohua() {
+                try {
+                    let resp = await fetch('/ajax/profile/followContent?page=1', {
+                        headers: { 'X-Requested-With': 'XMLHttpRequest' }
+                    });
+                    let data = await resp.json();
+                    if (data.ok === 1) {
+                        let follows = data.data.follows;
+                        // 检查是否有超话类型的关注
+                        // 微博 API 返回的 follows 可能包含 users 和 topics
+                        let topics = follows.topics || [];
+                        let users = follows.users || [];
+                        return JSON.stringify({
+                            topics: topics.map(t => ({name: t.screen_name || t.name, id: t.id})),
+                            users: users.map(u => ({name: u.screen_name, id: u.id})),
+                            total: follows.total_number
+                        });
+                    }
+                    return JSON.stringify({error: 'API not ok', msg: data});
+                } catch(e) {
+                    return JSON.stringify({error: e.toString()});
+                }
+            }
+            return getChaohua();
+        """)
+        print(f"API 响应: {chaohua_list[:500]}")
 
-            # 滚动加载
-            for _ in range(3):
-                driver.execute_script("window.scrollTo(0, document.body.scrollHeight);")
-                time.sleep(2)
+        # 解析超话列表
+        import json
+        try:
+            ch_data = json.loads(chaohua_list)
+            if ch_data.get("error"):
+                print(f"⚠️ API 返回错误: {ch_data['error']}")
+            topics = ch_data.get("topics", [])
+            if topics:
+                print(f"✅ 找到 {len(topics)} 个超话")
+            else:
+                print("⚠️ API 未返回超话列表，尝试其他方式...")
+        except Exception as e:
+            print(f"⚠️ 解析失败: {e}")
+            topics = []
 
-            s, f = find_and_click_sign_buttons(driver)
-            total_success += s
-            total_failed += f
-
-            if total_success > 0:
-                break
-
-        # 方案2: 如果上面没找到，尝试超话页面
-        if total_success == 0:
-            print("\n🔄 尝试直接访问超话社区...")
-            alt_urls = [
+        # 如果 API 没返回超话，尝试直接访问超话页面
+        if not topics:
+            print("\n🔄 尝试通过页面查找超话...")
+            urls_to_try = [
+                f"https://weibo.com/u/page/follow/{uid}",
                 "https://weibo.com/chaohua",
-                f"https://weibo.com/p/100505_{uid}/super_index",
             ]
-            for url in alt_urls:
+            for url in urls_to_try:
                 driver.get(url)
-                time.sleep(6)
+                time.sleep(10)
+                try:
+                    tabs = driver.execute_script("""
+                        return Array.from(document.querySelectorAll('*'))
+                            .filter(el => el.textContent.trim() === '超话' && el.children.length <= 3);
+                    """)
+                    if tabs:
+                        tabs[0].click()
+                        print("✅ 点击超话标签")
+                        time.sleep(5)
+                except Exception:
+                    pass
+
+                for _ in range(3):
+                    driver.execute_script("window.scrollTo(0, document.body.scrollHeight);")
+                    time.sleep(2)
+
                 s, f = find_and_click_sign_buttons(driver)
                 total_success += s
                 total_failed += f
                 if total_success > 0:
                     break
 
-        # 方案3: 保存截图调试
-        if total_success == 0:
-            print("\n⚠️ 未找到签到按钮，保存截图用于调试...")
-            driver.save_screenshot("/tmp/weibo_debug.png")
-            # 也打印一部分页面源码
-            ps = driver.page_source
-            # 搜索所有可见文本
-            body_text = driver.execute_script("return document.body.innerText;")
-            print(f"页面文本前500字: {body_text[:500]}")
-            print(f"页面源码长度: {len(ps)}")
+            if total_success == 0:
+                body_text = driver.execute_script("return document.body.innerText;")
+                print(f"页面文本前500字: {body_text[:500]}")
 
         print("\n" + "=" * 50)
         print(f"  📊 签到汇总")
