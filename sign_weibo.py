@@ -186,22 +186,50 @@ def main():
             print("\n🔄 尝试通过页面查找超话...")
             urls_to_try = [
                 f"https://weibo.com/u/page/follow/{uid}",
+                f"https://weibo.com/p/100505_{uid}/myfollow",
                 "https://weibo.com/chaohua",
             ]
             for url in urls_to_try:
+                print(f"\n📋 访问: {url}")
                 driver.get(url)
-                time.sleep(10)
+                time.sleep(8)
+
+                # 打印调试信息
+                title = driver.title
+                cur_url = driver.current_url
+                print(f"  页面标题: {title}")
+                print(f"  当前URL: {cur_url[:80]}")
+
+                # 尝试点击超话标签
                 try:
                     tabs = driver.execute_script("""
-                        return Array.from(document.querySelectorAll('*'))
-                            .filter(el => el.textContent.trim() === '超话' && el.children.length <= 3);
+                        let all = document.querySelectorAll('*');
+                        let found = [];
+                        all.forEach(el => {
+                            let t = el.textContent.trim();
+                            // 找"超话"、"我关注的"等
+                            if (['超话', '我关注的', '关注的超话', '超话社区'].includes(t) && el.children.length <= 3) {
+                                found.push(el.tagName + '|' + t);
+                            }
+                        });
+                        return found;
                     """)
-                    if tabs:
-                        tabs[0].click()
-                        print("✅ 点击超话标签")
-                        time.sleep(5)
-                except Exception:
-                    pass
+                    print(f"  找到的标签: {tabs}")
+
+                    # 点击第一个超话相关标签
+                    chaohua_els = driver.execute_script("""
+                        return Array.from(document.querySelectorAll('*'))
+                            .filter(el => {
+                                let t = el.textContent.trim();
+                                return ['超话', '超话社区'].includes(t) && el.children.length <= 3 && el.offsetParent !== null;
+                            });
+                    """)
+                    if chaohua_els:
+                        chaohua_els[0].click()
+                        print("  ✅ 已点击超话标签")
+                        time.sleep(6)
+                except Exception as e:
+                    print(f"  点击失败: {e}")
 
                 for _ in range(3):
                     driver.execute_script("window.scrollTo(0, document.body.scrollHeight);")
