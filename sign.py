@@ -26,6 +26,16 @@ HEADERS = {
     "Referer": "https://tieba.baidu.com/index/tbwise/forum",
 }
 
+# 跳过名单：以下贴吧已失效/被封（签到必失败），拉取后直接跳过，不再尝试签到
+SKIP_LIST = {
+    "谷歌地球", "色戒", "德国骨科", "苍井空", "警吧表白墙", "ios账号分享",
+    "东尼大木", "gta5", "plagueinc", "心灵终结百夫长", "扣字", "夏子寒人渣",
+    "掏粪男孩", "张起灵在我身下娇喘", "美少女万华镜", "小王", "袁腾飞",
+    "南大碎尸案", "金门", "telegram", "没有黄段子的无聊世界", "带秀tv",
+    "戒拉屎", "懒维林", "都督", "二战", "如果一切都是元首的错那么谁来拯救德意志",
+    "sqsx", "帝国的毁灭", "秋名山显卡团", "香港记者", "铃木拉面摊", "宗文瑞",
+}
+
 # ========== 工具函数 ==========
 
 def now_str():
@@ -118,7 +128,8 @@ def sign_tieba(bduss, tbs, tieba_name):
     if error_code == "160002":
         return {"status": "already", "name": tieba_name}
     elif error_code == "160004":
-        return {"status": "fail", "name": tieba_name, "error": "贴吧不存在或已关闭"}
+        # 贴吧不存在或已关闭：视为失效，跳过（不计入失败）
+        return {"status": "dead", "name": tieba_name}
     else:
         return {"status": "fail", "name": tieba_name, "error": f"[{error_code}] {error_msg}"}
 
@@ -151,11 +162,18 @@ def main():
         print("⚠️ 未找到任何关注的贴吧！")
         exit(0)
 
+    # 过滤跳过名单中的失效贴吧
+    skipped = [t for t in tiebas if t in SKIP_LIST]
+    tiebas = [t for t in tiebas if t not in SKIP_LIST]
+    if skipped:
+        print(f"⏭️ 跳过 {len(skipped)} 个失效贴吧（已在跳过名单中）")
+
     print(f"✅ 共找到 {len(tiebas)} 个贴吧\n")
 
     # 4. 逐个签到
     success_list = []
     already_count = 0
+    dead_count = 0
     fail_list = []
 
     for i, name in enumerate(tiebas, 1):
@@ -171,6 +189,9 @@ def main():
             elif result["status"] == "already":
                 already_count += 1
                 print(f"  [{i:>3}/{len(tiebas)}] 📌 {name}吧 — 今天已签到")
+            elif result["status"] == "dead":
+                dead_count += 1
+                print(f"  [{i:>3}/{len(tiebas)}] ⏭️ {name}吧 — 已失效，跳过")
             else:
                 fail_list.append(result)
                 print(f"  [{i:>3}/{len(tiebas)}] ❌ {name}吧 — {result['error']}")
@@ -187,6 +208,7 @@ def main():
     print(f"  📊 签到汇总")
     print(f"  ✅ 签到成功: {len(success_list)} 个")
     print(f"  📌 已经签到: {already_count} 个")
+    print(f"  ⏭️ 已失效跳过: {dead_count} 个")
     print(f"  ❌ 签到失败: {len(fail_list)} 个")
     print("=" * 50)
 
