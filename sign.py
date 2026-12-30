@@ -2,11 +2,16 @@
 """百度贴吧自动签到脚本 - 适用于 GitHub Actions"""
 
 import os
+import sys
 import time
 import random
 import hashlib
 import requests
 from datetime import datetime, timezone, timedelta
+
+# 让日志逐行实时输出，方便在 Actions 中排查延迟和失败
+if hasattr(sys.stdout, "reconfigure"):
+    sys.stdout.reconfigure(line_buffering=True)
 
 # ========== 配置 ==========
 TBS_URL = "https://tieba.baidu.com/dc/common/tbs"
@@ -115,10 +120,14 @@ def sign_tieba(bduss, tbs, tieba_name):
     # 判断签到结果
     if "user_info" in result:
         user_info = result["user_info"]
+        # 移动端接口用 is_sign_in 标识是否真正签到成功
+        if str(user_info.get("is_sign_in", "1")) == "0":
+            return {"status": "fail", "name": tieba_name, "error": "[is_sign_in=0] 接口返回未签到成功"}
         return {
             "status": "success",
             "name": tieba_name,
-            "sign_days": user_info.get("sign_days", "?"),
+            # 接口字段是 cont_sign_num（本月连续签到数），原 sign_days 不存在
+            "sign_days": user_info.get("cont_sign_num", "?"),
             "rank": user_info.get("user_sign_rank", "?"),
         }
 
@@ -132,6 +141,47 @@ def sign_tieba(bduss, tbs, tieba_name):
         return {"status": "dead", "name": tieba_name}
     else:
         return {"status": "fail", "name": tieba_name, "error": f"[{error_code}] {error_msg}"}
+
+
+def write_step_summary(lines):
+    """把汇总写入 GitHub Actions 页面（仅在 Actions 环境生效）"""
+    path = os.environ.get("GITHUB_STEP_SUMMARY")
+    if not path:
+        return
+    try:
+        with open(path, "a", encoding="utf-8") as f:
+            f.write("\n".join(lines) + "\n")
+    except OSError as e:
+        print(f"⚠️ 写入 Step Summary 失败: {e}")
+
+
+def send_notification(title, body):
+    """失败时推送提醒；未配置 BARK_KEY / TG_BOT_TOKEN 时静默跳过"""
+    bark_key = os.environ.get("BARK_KEY", "").strip()
+    tg_token = os.environ.get("TG_BOT_TOKEN", "").strip()
+    tg_chat_id = os.environ.get("TG_CHAT_ID", "").strip()
+
+    if bark_key:
+        try:
+            requests.post(
+                f"https://api.day.app/{bark_key}/",
+                json={"title": title, "body": body, "group": "tieba-sign"},
+                timeout=10,
+            )
+        except requests.RequestException:
+            # 不打印异常详情，避免带出 URL 中的 key
+            print("⚠️ Bark 推送失败（请检查 BARK_KEY）")
+
+    if tg_token and tg_chat_id:
+        try:
+            requests.post(
+                f"https://api.telegram.org/bot{tg_token}/sendMessage",
+                data={"chat_id": tg_chat_id, "text": f"{title}\n{body}"},
+                timeout=10,
+            )
+        except requests.RequestException:
+            # 不打印异常详情，避免带出 URL 中的 token
+            print("⚠️ Telegram 推送失败（请检查 TG_BOT_TOKEN / TG_CHAT_ID）")
 
 
 # ========== 主流程 ==========
@@ -179,6 +229,10 @@ def main():
     for i, name in enumerate(tiebas, 1):
         try:
             result = sign_tieba(bduss, tbs, name)
+            # 偶发网络/接口抖动重试一次，减少误报
+            if result["status"] == "fail":
+                time.sleep(2)
+                result = sign_tieba(bduss, tbs, name)
 
             if result["status"] == "success":
                 success_list.append(result)
@@ -204,17 +258,30 @@ def main():
         time.sleep(random.uniform(1, 3))
 
     # 5. 输出汇总
-    print("\n" + "=" * 50)
-    print(f"  📊 签到汇总")
-    print(f"  ✅ 签到成功: {len(success_list)} 个")
-    print(f"  📌 已经签到: {already_count} 个")
-    print(f"  ⏭️ 已失效跳过: {dead_count} 个")
-    print(f"  ❌ 签到失败: {len(fail_list)} 个")
-    print("=" * 50)
+    summary_lines = [
+        "## 📊 百度贴吧自动签到",
+        "",
+        f"- 时间：{now_str()}",
+        f"- ✅ 签到成功：{len(success_list)} 个",
+        f"- 📌 已经签到：{already_count} 个",
+        f"- ⏭️ 已失效跳过：{dead_count} 个",
+        f"- ❌ 签到失败：{len(fail_list)} 个",
+    ]
+    if fail_list:
+        preview = "、".join(item["name"] for item in fail_list[:20])
+        summary_lines.append(f"- 失败列表：{preview}" + ("…" if len(fail_list) > 20 else ""))
 
-    # 如果全部失败则退出码为 1（触发 GitHub Actions 失败通知）
-    if len(success_list) == 0 and len(fail_list) > 0:
-        print("\n⚠️ 所有贴吧签到均失败，请检查 BDUSS 是否有效！")
+    print("\n" + "=" * 50)
+    for line in summary_lines[2:]:
+        print(f"  {line}")
+    print("=" * 50)
+    write_step_summary(summary_lines)
+
+    # 有任意失败即退出码 1：触发 GitHub Actions 失败提醒，并推送可选通知
+    if fail_list:
+        body = "\n".join(summary_lines[3:])
+        send_notification("贴吧签到失败提醒", body)
+        print("\n⚠️ 存在签到失败的贴吧，请检查上方失败列表！")
         exit(1)
 
 
